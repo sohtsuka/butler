@@ -46,6 +46,7 @@ butler
 - そのペインを渡せないとき（herdr の外、出力をパイプした、そのペインに別のエージェントがいる = Ctrl+Z で中断中のものも含む、別のエージェントの下から実行した = そのペインの前景が自分でない）は、従来どおり新しいタブで起動します。どちらの経路を通ったかは出力メッセージに出ます。タブで起動した場合、`butler` は画面を切り替えないので、butler のタブへは手で移動してください。
 - herdr のエージェント名（`$BUTLER_NAME`、既定は `butler`）は、ペインで起動したときは claude が立ち上がってから 1 秒ほど遅れて付きます（`butler` が切り離した `herdr agent rename` の再試行ループが付けます。herdr は、まだ見えていない agent に名前を予約できません）。
 - セッション ID は `$BUTLER_HOME/butler-session-id` に固定されています。2 回目以降の起動は `--resume` で同じ会話を再開します。
+- `butler --new-session` は固定されたセッションを捨て、新しい Claude Code セッションで butler を起動します（新しいセッションでしか効かない Claude Code の機能を使いたいときなど）。古い ID は `butler-session-id.old` に退避して表示するので、必要なら `BUTLER_HOME` で `claude --resume <古い ID>` を実行すれば前の会話を開けます。退避は 1 世代だけで、もう一度ローテーションすると上書きされます（会話の記録そのものは消えません）。失うのは会話の履歴だけで、タスクは DB に残り、起動時に一覧が注入されます。butler が動いている間は ID を変えずにエラーで終わるので、先に butler を終了してから実行してください。
 - butler の役割は起動フラグ（`--append-system-prompt-file`、`--settings` でパッケージ内の `data/prompt.md` と `data/settings.json` を渡す）だけで与えます。普通に Claude Code を開いても butler にはなりません。
 - チェックアウトから直接動かすときは `bin/butler` と `bin/butler-task` を使います（インストール不要、中身は `src/butler/`）。
 

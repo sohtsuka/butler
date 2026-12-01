@@ -24,6 +24,7 @@ except ImportError:  # run as a plain script from a checkout
 
 STATE_HOME = paths.home()  # the butler's state, and its working directory
 ID_FILE = STATE_HOME / "butler-session-id"
+OLD_ID_FILE = STATE_HOME / "butler-session-id.old"  # the session --new-session set aside
 # Resolved now: take_over() chdirs to STATE_HOME, after which a relative argv[0] (`bin/butler`
 # run from a checkout) would point into STATE_HOME instead.
 LAUNCHER = Path(sys.argv[0]).absolute()
@@ -36,14 +37,36 @@ def herdr(*args: str) -> tuple[int, dict]:
     return proc.returncode, json.loads(proc.stdout if proc.returncode == 0 else proc.stderr)
 
 
+def pinned_id() -> str | None:
+    return (ID_FILE.read_text().strip() or None) if ID_FILE.is_file() else None
+
+
+def write_id(path: Path, sid: str) -> None:
+    """Write a session id whole: a reader never sees a half-written file."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    tmp.write_text(f"{sid}\n")
+    tmp.rename(path)
+
+
+def rotate_session() -> None:
+    """Pin a brand-new session id, setting the old one aside in OLD_ID_FILE (one generation:
+    a second rotation overwrites it; the transcripts themselves are never touched)."""
+    old = pinned_id()
+    if old:
+        write_id(OLD_ID_FILE, old)
+    write_id(ID_FILE, new := str(uuid.uuid4()))
+    print(f"butler: new session {new}")
+    if old:
+        print(f"butler: the previous session was {old} (kept in {OLD_ID_FILE.name}); "
+              f"to reopen it, run `claude --resume {old}` in {STATE_HOME}")
+
+
 def claude_args() -> list[str]:
     """claude's argv: the butler's pinned session, plus the flags that make it the butler."""
-    if not ID_FILE.is_file() or not ID_FILE.read_text().strip():
-        ID_FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        tmp = ID_FILE.with_name(f"{ID_FILE.name}.tmp.{os.getpid()}")
-        tmp.write_text(f"{uuid.uuid4()}\n")
-        tmp.rename(ID_FILE)
-    sid = ID_FILE.read_text().strip()
+    if not pinned_id():
+        write_id(ID_FILE, str(uuid.uuid4()))
+    sid = pinned_id()
     # A session killed before its first turn has no transcript and cannot be resumed.
     resumable = glob.glob(str(Path.home() / ".claude" / "projects" / "*" / f"{sid}.jsonl"))
     return [
@@ -132,13 +155,20 @@ def start_in_new_tab() -> None:
     print(f"butler started in {pane} ({tab}), a new tab: this pane could not host it")
 
 
-def start() -> None:
+def start(new_session: bool = False) -> None:
     STATE_HOME.mkdir(parents=True, exist_ok=True)
     code, found = herdr("agent", "get", NAME)
     if code == 0:
         agent = found["result"]["agent"]
-        print(f"butler is running in {agent['pane_id']} ({agent['tab_id']})")
+        where = f"{agent['pane_id']} ({agent['tab_id']})"
+        if new_session:
+            # Rotating now would leave the live session and the pinned id disagreeing.
+            sys.exit(f"butler: butler is running in {where}; exit it first, then run "
+                     "`butler --new-session` again (the session was not changed)")
+        print(f"butler is running in {where}")
         return
+    if new_session:
+        rotate_session()
     if pane := own_pane():
         take_over(pane)
     start_in_new_tab()
@@ -200,10 +230,15 @@ def doctor() -> None:
 def main() -> None:
     p = argparse.ArgumentParser(prog="butler", description="Start the butler, or say where it runs.")
     version.add_flag(p, "butler")
+    p.add_argument("--new-session", action="store_true",
+                   help="start the butler in a brand-new Claude Code session instead of resuming "
+                        "the pinned one (the old id is kept in butler-session-id.old; tasks stay)")
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("doctor", help="check this machine for what the butler needs")
     args = p.parse_args()
-    doctor() if args.cmd == "doctor" else start()
+    if args.cmd == "doctor" and args.new_session:
+        p.error("--new-session starts the butler; it does not go with doctor")
+    doctor() if args.cmd == "doctor" else start(new_session=args.new_session)
 
 
 if __name__ == "__main__":
