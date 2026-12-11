@@ -62,13 +62,27 @@ def rotate_session() -> None:
               f"to reopen it, run `claude --resume {old}` in {STATE_HOME}")
 
 
+def claude_config_dir() -> Path:
+    """Where Claude Code keeps its config and transcripts: CLAUDE_CONFIG_DIR, else ~/.claude."""
+    if explicit := os.environ.get("CLAUDE_CONFIG_DIR"):
+        return Path(explicit).expanduser()
+    return Path.home() / ".claude"
+
+
+def claude_global_config() -> Path:
+    """Claude Code's global config file: inside CLAUDE_CONFIG_DIR when set, else ~/.claude.json."""
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        return claude_config_dir() / ".claude.json"
+    return Path.home() / ".claude.json"
+
+
 def claude_args() -> list[str]:
     """claude's argv: the butler's pinned session, plus the flags that make it the butler."""
     if not pinned_id():
         write_id(ID_FILE, str(uuid.uuid4()))
     sid = pinned_id()
     # A session killed before its first turn has no transcript and cannot be resumed.
-    resumable = glob.glob(str(Path.home() / ".claude" / "projects" / "*" / f"{sid}.jsonl"))
+    resumable = glob.glob(str(claude_config_dir() / "projects" / "*" / f"{sid}.jsonl"))
     return [
         # Never --continue: it would pick up a developer's session in this repo.
         *(["--resume", sid] if resumable else ["--session-id", sid]),
@@ -187,7 +201,7 @@ def version_of(cmd: str) -> tuple[str | None, tuple[int, ...] | None]:
 def trusted(directory: Path) -> bool | None:
     """Has Claude Code's folder-trust dialog been accepted for directory or a parent of it?"""
     try:
-        projects = json.loads((Path.home() / ".claude.json").read_text()).get("projects", {})
+        projects = json.loads(claude_global_config().read_text()).get("projects", {})
     except (OSError, json.JSONDecodeError):
         return None
     return any(projects.get(str(d), {}).get("hasTrustDialogAccepted")
@@ -219,7 +233,7 @@ def doctor() -> None:
     line("ok", "BUTLER_HOME", f"{STATE_HOME}" + ("" if STATE_HOME.is_dir() else " (created on first start)"))
     trust = trusted(STATE_HOME)
     if trust is None:
-        line("info", "trust", "cannot read ~/.claude.json; answer the folder-trust dialog on first start")
+        line("info", "trust", f"cannot read {claude_global_config()}; answer the folder-trust dialog on first start")
     elif not trust:
         line("warn", "trust", f"{STATE_HOME} is not trusted yet; the first start asks once")
     else:

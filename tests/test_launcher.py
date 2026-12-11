@@ -97,6 +97,44 @@ class NewSessionTests(unittest.TestCase):
         self.assertFalse(launcher.OLD_ID_FILE.exists())
 
 
+class ClaudeConfigDirTests(unittest.TestCase):
+    SID = "22222222-2222-4222-8222-222222222222"
+
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(launcher, "ID_FILE", self.home / "butler-session-id"))
+        launcher.ID_FILE.write_text(f"{self.SID}\n")
+
+    def transcript(self, config: Path) -> None:
+        project = config / "projects" / "-some-project"
+        project.mkdir(parents=True)
+        (project / f"{self.SID}.jsonl").write_text("{}\n")
+
+    def test_resumes_a_transcript_under_claude_config_dir(self):
+        """A pinned session whose transcript is under CLAUDE_CONFIG_DIR is resumed, not re-created
+        (re-creating it fails with "Session ID ... is already in use")."""
+        config = self.home / "alt-claude"
+        self.transcript(config)
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}), \
+                patch.object(Path, "home", return_value=self.home / "nohome"):
+            self.assertEqual(launcher.claude_args()[:2], ["--resume", self.SID])
+
+    def test_without_claude_config_dir_looks_in_home(self):
+        self.transcript(self.home / ".claude")
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+        with patch.dict(os.environ, env, clear=True), patch.object(Path, "home", return_value=self.home):
+            self.assertEqual(launcher.claude_args()[:2], ["--resume", self.SID])
+            self.assertEqual(launcher.claude_global_config(), self.home / ".claude.json")
+
+    def test_trust_reads_the_config_inside_claude_config_dir(self):
+        config = self.home / "alt-claude"
+        config.mkdir()
+        (config / ".claude.json").write_text(
+            '{"projects": {"%s": {"hasTrustDialogAccepted": true}}}' % self.home)
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
+            self.assertTrue(launcher.trusted(self.home / "sub"))
+
+
 class HelpTests(unittest.TestCase):
     def test_new_session_flag_in_help(self):
         out = subprocess.run([sys.executable, str(REPO / "bin" / "butler"), "--help"],
